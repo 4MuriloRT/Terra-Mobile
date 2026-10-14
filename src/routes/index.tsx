@@ -19,6 +19,8 @@ import DashboardScreen from "../pages/Dashboard/DashboardScreen";
 // Fazendas
 import FazendasScreen from "../pages/Fazendas/FazendasScreen";
 import AddFarmScreen from "../pages/Fazendas/AddFarmScreen";
+import FarmDetailsScreen from "../pages/Fazendas/FarmDetailsScreen";
+import SelectLocationScreen from "../pages/Fazendas/SelectLocationScreen";
 
 // Talhões (novo)
 import TalhoesScreen from "../pages/Talhoes/TalhoesScreen";
@@ -92,11 +94,21 @@ export default function Routes() {
       <Stack.Screen
         name="FazendasScreen"
         component={FazendasScreen}
-        options={{ title: "Gestão de Fazendas" }}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="FarmDetailsScreen"
+        component={FarmDetailsScreen}
+        options={{ headerShown: false }}
       />
       <Stack.Screen
         name="AddFarmScreen"
         component={AddFarmScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="SelectLocationScreen"
+        component={SelectLocationScreen}
         options={{ headerShown: false }}
       />
 

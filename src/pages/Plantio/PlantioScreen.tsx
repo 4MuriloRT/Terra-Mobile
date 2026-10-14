@@ -98,7 +98,7 @@ export default function PlantioScreen() {
               <CustomPicker
                 selectedValue={selectedFarm}
                 onValueChange={setSelectedFarm}
-                options={farms.map(f => ({ label: f.nome, value: f.id }))}
+                options={farms.map(f => ({ label: f.nome, value: String(f.id) }))}
                 placeholder="Selecione uma fazenda..."
               />
             )}

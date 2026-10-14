@@ -3,14 +3,14 @@
 
 // ─── FAZENDA ─────────────────────────────────────────────────────────────────
 export type Farm = {
-  id: string;
+  id: string | number;
   nome: string;
   latitude: number;
   longitude: number;
-  areaTotal: number;
-  cnpj: string;
-  soloPredominante: string;
-  cultivoPredominante: string;
+  areaTotal?: number | null;
+  cnpj?: string | null;
+  soloPredominante?: string | null;
+  cultivoPredominante?: string | null;
   municipio: string;
   uf: string;
   ativo: boolean;
@@ -260,7 +260,20 @@ export type RootStackParamList = {
 
   // Fazendas
   FazendasScreen: undefined;
-  AddFarmScreen: { farm?: Farm };
+  FarmDetailsScreen: { farm: Farm };
+  AddFarmScreen: {
+    farm?: Farm;
+    selectedLocation?: {
+      latitude: number;
+      longitude: number;
+      municipio?: string;
+      uf?: string;
+    };
+  };
+  SelectLocationScreen: {
+    initialLatitude?: number;
+    initialLongitude?: number;
+  };
 
   // Talhões (novo)
   TalhoesScreen: { fazenda: Farm };

@@ -32,21 +32,46 @@ api.interceptors.request.use(async (config) => {
   return config;
 });
 
+// Mensagens genéricas que o filtro global do back-end usa; o motivo real vem em `details`
+const GENERIC_BACKEND_MESSAGES = [
+  "Invalid request parameters.",
+  "The requested resource was not found.",
+  "A server error occurred. Please contact support.",
+];
+
 // Interceptor: extrai a mensagem de erro do backend de forma padronizada
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     const data = error?.response?.data;
-    let message = data?.message || error?.message || "Erro de conexão com o servidor.";
-    
-    // Se for erro do ValidationPipe, ele pode enviar um array 'details' ou uma string 'message' em forma de array
-    if (data?.details && Array.isArray(data.details)) {
-      message = data.details.join(", ");
+    const status: number | undefined = error?.response?.status;
+    let message: any = data?.message || error?.message || "Erro de conexão com o servidor.";
+
+    const details = data?.details;
+    if (Array.isArray(details) && details.length > 0) {
+      message = details.join(", ");
+    } else if (
+      typeof details === "string" &&
+      details &&
+      details !== "No additional details" &&
+      (typeof message !== "string" || GENERIC_BACKEND_MESSAGES.includes(message))
+    ) {
+      message = details;
     } else if (Array.isArray(message)) {
       message = message.join(", ");
     }
 
-    return Promise.reject(new Error(message));
+    if (!error?.response) {
+      message = "Não foi possível conectar ao servidor. Verifique sua conexão.";
+    }
+
+    const err = new Error(typeof message === "string" ? message : "Erro inesperado.") as Error & {
+      status?: number;
+      response?: any;
+    };
+    err.status = status;
+    err.response = error?.response;
+    return Promise.reject(err);
   }
 );
 
@@ -95,23 +120,78 @@ export const authResetPassword = async (
 
 // ─── FAZENDA ─────────────────────────────────────────────────────────────────
 
+/** Dados do formulário de fazenda (antes da normalização). */
+export type FarmInput = {
+  nome: string;
+  latitude: number;
+  longitude: number;
+  municipio: string;
+  uf: string;
+  cnpj?: string | null;
+  areaTotal?: number | null;
+  soloPredominante?: string | null;
+  cultivoPredominante?: string | null;
+};
+
+/**
+ * Monta o corpo aceito pelo CreateFazendaDto do back-end.
+ * - Envia somente campos do DTO (o ValidationPipe rejeita campos extras).
+ * - CNPJ só com dígitos e omitido quando vazio ("" causa conflito de unique).
+ * - Campos opcionais vazios são omitidos.
+ */
+export const buildFarmPayload = (input: FarmInput) => {
+  const payload: Record<string, string | number> = {
+    nome: input.nome.trim(),
+    latitude: Number(input.latitude),
+    longitude: Number(input.longitude),
+    municipio: input.municipio.trim(),
+    uf: input.uf.trim().toUpperCase(),
+  };
+  const cnpj = (input.cnpj || "").replace(/\D/g, "");
+  if (cnpj) payload.cnpj = cnpj;
+  if (input.areaTotal !== null && input.areaTotal !== undefined && !isNaN(Number(input.areaTotal))) {
+    payload.areaTotal = Number(input.areaTotal);
+  }
+  const solo = (input.soloPredominante || "").trim();
+  if (solo) payload.soloPredominante = solo;
+  const cultivo = (input.cultivoPredominante || "").trim();
+  if (cultivo) payload.cultivoPredominante = cultivo;
+  return payload;
+};
+
+/** Lista todas as fazendas do usuário logado (o back-end pagina em 10 por padrão). */
 export const fetchFarms = async (): Promise<{ data: Farm[]; count: number }> => {
-  const { data } = await api.get("/fazenda/lista");
+  const { data } = await api.get("/fazenda/lista", { params: { page: 1, pageSize: 100 } });
   return data;
 };
 
-export const createFarm = async (farmData: Omit<Farm, "id" | "ativo">): Promise<Farm> => {
-  const { data } = await api.post("/fazenda", farmData);
+export const fetchFarmById = async (id: string | number): Promise<Farm> => {
+  const { data } = await api.get(`/fazenda/${id}`);
   return data;
 };
 
-export const updateFarm = async (id: string, farmData: Partial<Farm>): Promise<Farm> => {
-  const { data } = await api.put(`/fazenda/${id}`, farmData);
+export const createFarm = async (input: FarmInput): Promise<Farm> => {
+  const { data } = await api.post("/fazenda", buildFarmPayload(input));
   return data;
 };
 
-export const deleteFarm = async (id: string): Promise<void> => {
+export const updateFarm = async (id: string | number, input: FarmInput): Promise<Farm> => {
+  const { data } = await api.put(`/fazenda/${id}`, buildFarmPayload(input));
+  return data;
+};
+
+export const deleteFarm = async (id: string | number): Promise<void> => {
   await api.delete(`/fazenda/${id}`);
+};
+
+export const deactivateFarm = async (id: string | number): Promise<Farm> => {
+  const { data } = await api.patch(`/fazenda/${id}/desativar`);
+  return data;
+};
+
+export const activateFarm = async (id: string | number): Promise<Farm> => {
+  const { data } = await api.patch(`/fazenda/${id}/ativar`);
+  return data;
 };
 
 // ─── TALHÃO ──────────────────────────────────────────────────────────────────

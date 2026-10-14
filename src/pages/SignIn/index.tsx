@@ -68,7 +68,7 @@ export default function SignIn() {
       navigation.navigate("DashboardTabs");
     } catch (err: any) {
       const msg = parseError(err);
-      const status = err?.response?.status;
+      const status = err?.status || err?.response?.status;
 
       if (status === 401 || msg.toLowerCase().includes("credenciais") || msg.toLowerCase().includes("invalid")) {
         setPassError("Email ou senha incorretos. Verifique e tente novamente.");
