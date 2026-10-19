@@ -1,5 +1,5 @@
 // src/pages/Fazendas/FarmDetailsScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -12,13 +12,13 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import { useNavigation, useRoute, RouteProp, useFocusEffect } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
-import MapView, { Marker } from "react-native-maps";
+import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RootStackParamList, Farm } from "../../screens/Types";
-import { deleteFarm, deactivateFarm, activateFarm } from "../../services/api";
+import { deleteFarm, deactivateFarm, activateFarm, fetchFarmById } from "../../services/api";
 import { localFarms } from "../../services/offlineStorage";
 import { palette, radius, shadowCard, shadowSoft } from "../../theme/tokens";
 import { formatNumber, formatCnpj, formatCoord, externalMapUrl } from "./farmUtils";
@@ -33,6 +33,24 @@ export default function FarmDetailsScreen() {
 
   const [farm, setFarm] = useState<Farm>(route.params.farm);
   const [isActionLoading, setIsActionLoading] = useState(false);
+
+  // Recarrega os dados da fazenda sempre que a tela receber foco (ex: após voltar de edição)
+  useFocusEffect(
+    useCallback(() => {
+      let isMounted = true;
+      fetchFarmById(farm.id)
+        .then((fresh) => {
+          if (isMounted && fresh) {
+            setFarm(fresh);
+            localFarms.upsert(fresh);
+          }
+        })
+        .catch(() => {});
+      return () => {
+        isMounted = false;
+      };
+    }, [farm.id])
+  );
 
   const isAtiva = farm.ativo !== false;
   const lat = Number(farm.latitude) || 0;
@@ -160,6 +178,7 @@ export default function FarmDetailsScreen() {
         <View style={styles.mapContainer}>
           <MapView
             style={StyleSheet.absoluteFill}
+            provider={PROVIDER_GOOGLE}
             mapType="satellite"
             initialRegion={{
               latitude: lat,

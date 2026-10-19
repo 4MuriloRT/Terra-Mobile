@@ -13,6 +13,11 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
+      "config": {
+        "googleMaps": {
+          "apiKey": "SUA_CHAVE_API_DO_GOOGLE_MAPS_AQUI"
+        }
+      },
       "supportsTablet": true,
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "O Terra Manager utiliza sua localização para identificar as coordenadas da fazenda e sugerir município e UF."
@@ -27,8 +32,15 @@
       "package": "com.anonymous.TerraMobile",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
-      ]
+        "ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyC5semhdhfPbW6rMElb4liuqeoRDenyZvU"
+        }
+      }
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -40,7 +52,18 @@
         {
           "locationWhenInUsePermission": "O Terra Manager utiliza sua localização para identificar as coordenadas da fazenda e sugerir município e UF."
         }
+      ],
+      [
+        "react-native-maps",
+        {
+          "androidGoogleMapsApiKey": "AIzaSyC5semhdhfPbW6rMElb4liuqeoRDenyZvU"
+        }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "283b5386-4a63-47fd-9497-0e78de00e356"
+      }
+    }
   }
 }

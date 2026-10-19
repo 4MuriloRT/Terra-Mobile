@@ -11,7 +11,7 @@ import {
   Keyboard,
   Dimensions,
 } from "react-native";
-import MapView, { Region, MapType } from "react-native-maps";
+import MapView, { Region, MapType, PROVIDER_GOOGLE } from "react-native-maps";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
@@ -153,6 +153,7 @@ export default function SelectLocationScreen() {
       <MapView
         ref={mapRef}
         style={StyleSheet.absoluteFill}
+        provider={PROVIDER_GOOGLE}
         mapType={mapType}
         initialRegion={{
           latitude: initialLat,

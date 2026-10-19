@@ -18,7 +18,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import MapView, { Marker } from "react-native-maps";
+import MapView, { Marker, PROVIDER_GOOGLE } from "react-native-maps";
 
 import { RootStackParamList, Farm } from "../../screens/Types";
 import { createFarm, updateFarm, buildFarmPayload } from "../../services/api";
@@ -369,6 +369,9 @@ export default function AddFarmScreen() {
             {hasValidCoords ? (
               <MapView
                 style={StyleSheet.absoluteFill}
+                provider={PROVIDER_GOOGLE}
+                scrollEnabled={false}
+                zoomEnabled={false}
                 mapType="satellite"
                 pointerEvents="none"
                 region={{
