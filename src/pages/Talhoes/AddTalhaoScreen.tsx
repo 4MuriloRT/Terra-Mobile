@@ -1,5 +1,5 @@
 // src/pages/Talhoes/AddTalhaoScreen.tsx
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import {
   View,
   Text,
@@ -8,19 +8,20 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
-  SafeAreaView,
+  KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { RootStackParamList } from "../../screens/Types";
-import { colors } from "../../components/Colors";
 import { createTalhao, updateTalhao } from "../../services/api";
-import { localTalhoes, pendingQueue } from "../../services/offlineStorage";
-import { useNetworkStatus } from "../../hooks/useNetworkStatus";
+import { localTalhoes } from "../../services/offlineStorage";
+import { palette, radius, shadowCard, shadowSoft } from "../../theme/tokens";
+import { sanitizeDecimalInput, parseDecimal, formatNumber } from "../Fazendas/farmUtils";
 
 type NavigationProp = StackNavigationProp<RootStackParamList>;
 type RouteType = RouteProp<RootStackParamList, "AddTalhaoScreen">;
@@ -28,29 +29,36 @@ type RouteType = RouteProp<RootStackParamList, "AddTalhaoScreen">;
 export default function AddTalhaoScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteType>();
+  const insets = useSafeAreaInsets();
   const { fazendaId, talhao } = route.params;
-  const { isOnline } = useNetworkStatus();
 
   const isEditing = !!talhao;
 
   const [nome, setNome] = useState(talhao?.nome || "");
-  const [areaHa, setAreaHa] = useState(talhao?.areaHa?.toString() || "");
+  const [areaHa, setAreaHa] = useState(talhao?.areaHa ? formatNumber(talhao.areaHa) : "");
   const [observacao, setObservacao] = useState(talhao?.observacao || "");
-  const [isLoading, setIsLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errors, setErrors] = useState<{ [key: string]: string }>({});
+
+  const validate = () => {
+    const errs: { [key: string]: string } = {};
+    if (!nome.trim()) errs.nome = "Nome do talhão é obrigatório";
+    const parsedArea = parseDecimal(areaHa);
+    if (!areaHa.trim() || isNaN(parsedArea) || parsedArea <= 0) {
+      errs.areaHa = "Informe uma área válida maior que zero";
+    }
+    setErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
 
   const handleSave = async () => {
-    if (!nome.trim() || !areaHa.trim()) {
-      Alert.alert("Atenção", "Nome e área (ha) são obrigatórios.");
+    if (!validate()) {
+      Alert.alert("Atenção", "Preencha os campos obrigatórios corretamente.");
       return;
     }
 
-    const parsedArea = parseFloat(areaHa.replace(",", "."));
-    if (isNaN(parsedArea) || parsedArea <= 0) {
-      Alert.alert("Atenção", "Informe uma área válida em hectares.");
-      return;
-    }
-
-    setIsLoading(true);
+    setIsSubmitting(true);
+    const parsedArea = parseDecimal(areaHa);
 
     const payload = {
       idFazenda: fazendaId,
@@ -60,163 +68,228 @@ export default function AddTalhaoScreen() {
     };
 
     try {
-      if (isOnline) {
-        if (isEditing && talhao) {
-          const updated = await updateTalhao(talhao.id, payload);
-          await localTalhoes.upsert({ ...updated, ativo: true });
-        } else {
-          const created = await createTalhao(payload);
-          await localTalhoes.upsert({ ...created, ativo: true });
-        }
+      if (isEditing && talhao) {
+        const updated = await updateTalhao(talhao.id, payload);
+        await localTalhoes.upsert({ ...updated, ativo: true });
+        Alert.alert("Sucesso", "Talhão atualizado com sucesso!", [
+          { text: "OK", onPress: () => navigation.goBack() },
+        ]);
       } else {
-        // Modo offline: salva localmente com ID temporário e enfileira a operação
-        if (isEditing && talhao) {
-          const localTalhao = { ...talhao, ...payload };
-          await localTalhoes.upsert(localTalhao);
-          await pendingQueue.add({
-            endpoint: `/talhao/${talhao.id}`,
-            method: "PUT",
-            body: payload,
-            entityType: "talhao",
-          });
-        } else {
-          const tempId = -(Date.now());
-          const localTalhao = { id: tempId, ...payload, ativo: true };
-          await localTalhoes.upsert(localTalhao);
-          await pendingQueue.add({
-            endpoint: "/talhao",
-            method: "POST",
-            body: payload,
-            entityType: "talhao",
-            localId: String(tempId),
-          });
-        }
-        Alert.alert(
-          "Salvo Offline",
-          "O talhão foi salvo localmente e será sincronizado quando a conexão voltar."
-        );
+        const created = await createTalhao(payload);
+        await localTalhoes.upsert({ ...created, ativo: true });
+        Alert.alert("Sucesso", "Talhão cadastrado com sucesso!", [
+          { text: "OK", onPress: () => navigation.goBack() },
+        ]);
       }
-      navigation.goBack();
     } catch (err: any) {
-      Alert.alert("Erro", err?.message || "Não foi possível salvar o talhão.");
+      if (err?.status === 403) {
+        Alert.alert(
+          "Recurso Premium",
+          "O cadastro de talhões requer um plano Premium no Terra Manager."
+        );
+      } else {
+        Alert.alert("Erro ao salvar", err?.message || "Verifique sua conexão.");
+      }
     } finally {
-      setIsLoading(false);
+      setIsSubmitting(false);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
+    <KeyboardAvoidingView
+      style={styles.screen}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    >
+      {/* ─── Header ───────────────────────────────────────────────────────────── */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={colors.white} />
+          <Ionicons name="arrow-back" size={22} color={palette.foreground} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>
-          {isEditing ? "Editar Talhão" : "Novo Talhão"}
-        </Text>
-        {!isOnline && (
-          <View style={styles.offlineBadge}>
-            <Ionicons name="cloud-offline-outline" size={14} color="#FCD34D" />
-          </View>
-        )}
+        <View style={styles.headerTitles}>
+          <Text style={styles.headerTitle}>
+            {isEditing ? "Editar Talhão" : "Novo Talhão"}
+          </Text>
+          <Text style={styles.headerSubtitle}>
+            Defina os dados da parcela de cultivo
+          </Text>
+        </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.form}>
-        <Text style={styles.label}>Nome do Talhão *</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Ex: Talhão A, Fundo Norte..."
-          placeholderTextColor="rgba(255,255,255,0.4)"
-          value={nome}
-          onChangeText={setNome}
-        />
+      <ScrollView
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 90 }]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Dados Principais</Text>
 
-        <Text style={styles.label}>Área (hectares) *</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="Ex: 25.5"
-          placeholderTextColor="rgba(255,255,255,0.4)"
-          value={areaHa}
-          onChangeText={setAreaHa}
-          keyboardType="decimal-pad"
-        />
+          {/* Nome */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>
+              Identificação do Talhão <Text style={styles.requiredMark}>*</Text>
+            </Text>
+            <TextInput
+              style={[styles.input, errors.nome ? styles.inputError : null]}
+              placeholder="Ex.: Talhão Norte 1, Pivô 02..."
+              placeholderTextColor={palette.mutedForeground}
+              value={nome}
+              onChangeText={(t) => {
+                setNome(t);
+                if (errors.nome) setErrors((prev) => ({ ...prev, nome: "" }));
+              }}
+            />
+            {errors.nome && <Text style={styles.errorText}>{errors.nome}</Text>}
+          </View>
 
-        <Text style={styles.label}>Observações</Text>
-        <TextInput
-          style={[styles.input, styles.textArea]}
-          placeholder="Informações adicionais sobre o talhão..."
-          placeholderTextColor="rgba(255,255,255,0.4)"
-          value={observacao}
-          onChangeText={setObservacao}
-          multiline
-          numberOfLines={4}
-        />
+          {/* Área */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>
+              Área do Talhão <Text style={styles.requiredMark}>*</Text>
+            </Text>
+            <View style={[styles.areaInputWrapper, errors.areaHa ? styles.inputError : null]}>
+              <TextInput
+                style={styles.areaInput}
+                placeholder="0,00"
+                placeholderTextColor={palette.mutedForeground}
+                value={areaHa}
+                onChangeText={(t) => {
+                  setAreaHa(sanitizeDecimalInput(t, false));
+                  if (errors.areaHa) setErrors((prev) => ({ ...prev, areaHa: "" }));
+                }}
+                keyboardType="numeric"
+              />
+              <View style={styles.unitBadge}>
+                <Text style={styles.unitBadgeText}>ha</Text>
+              </View>
+            </View>
+            {errors.areaHa && <Text style={styles.errorText}>{errors.areaHa}</Text>}
+          </View>
 
+          {/* Observações */}
+          <View style={styles.inputGroup}>
+            <Text style={styles.inputLabel}>Observações (opcional)</Text>
+            <TextInput
+              style={[styles.input, styles.textArea]}
+              placeholder="Ex.: Solo corrigido em 2024, pivô central instalado..."
+              placeholderTextColor={palette.mutedForeground}
+              value={observacao}
+              onChangeText={setObservacao}
+              multiline
+              numberOfLines={4}
+            />
+          </View>
+        </View>
+      </ScrollView>
+
+      {/* ─── Botão Fixo Inferior ─────────────────────────────────────────────── */}
+      <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }]}>
         <TouchableOpacity
-          style={[styles.saveButton, isLoading && { opacity: 0.7 }]}
+          style={styles.submitBtn}
           onPress={handleSave}
-          disabled={isLoading}
+          disabled={isSubmitting}
+          activeOpacity={0.85}
         >
-          {isLoading ? (
-            <ActivityIndicator color="#fff" size="small" />
+          {isSubmitting ? (
+            <ActivityIndicator size="small" color={palette.primaryForeground} />
           ) : (
             <>
-              <Ionicons
-                name={isOnline ? "cloud-upload-outline" : "save-outline"}
-                size={20}
-                color="#fff"
-              />
-              <Text style={styles.saveButtonText}>
-                {isOnline ? "Salvar" : "Salvar Offline"}
+              <Ionicons name="checkmark-outline" size={22} color={palette.primaryForeground} />
+              <Text style={styles.submitBtnText}>
+                {isEditing ? "Salvar alterações" : "Cadastrar talhão"}
               </Text>
             </>
           )}
         </TouchableOpacity>
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#1E322D" },
+  screen: { flex: 1, backgroundColor: palette.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    paddingTop: Platform.OS === "android" ? 40 : 15,
-    backgroundColor: colors.primary,
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+    gap: 12,
   },
-  backButton: { padding: 4, marginRight: 12 },
-  headerTitle: { flex: 1, color: colors.white, fontSize: 20, fontWeight: "bold" },
-  offlineBadge: { padding: 4 },
-  form: { padding: 20, paddingBottom: 40 },
-  label: {
-    color: "rgba(255,255,255,0.8)",
-    fontSize: 14,
-    fontWeight: "600",
-    marginBottom: 6,
-    marginTop: 16,
+  backButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: palette.card,
+    alignItems: "center",
+    justifyContent: "center",
+    ...shadowSoft,
   },
+  headerTitles: { flex: 1 },
+  headerTitle: { fontSize: 22, fontWeight: "700", color: palette.foreground },
+  headerSubtitle: { fontSize: 13, color: palette.mutedForeground, marginTop: 2 },
+  scrollContent: { paddingHorizontal: 20, paddingTop: 8, gap: 16 },
+  card: {
+    backgroundColor: palette.card,
+    borderRadius: radius.card,
+    padding: 18,
+    ...shadowCard,
+  },
+  cardTitle: { fontSize: 16, fontWeight: "700", color: palette.foreground, marginBottom: 14 },
+  inputGroup: { marginBottom: 14 },
+  inputLabel: { fontSize: 14, fontWeight: "600", color: palette.foreground, marginBottom: 6 },
+  requiredMark: { color: palette.destructive },
   input: {
-    backgroundColor: "rgba(255,255,255,0.08)",
-    borderRadius: 10,
+    height: 48,
+    backgroundColor: palette.input,
+    borderRadius: radius.control,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: colors.white,
-    fontSize: 16,
+    fontSize: 15,
+    color: palette.foreground,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.15)",
+    borderColor: "transparent",
   },
-  textArea: { minHeight: 100, textAlignVertical: "top" },
-  saveButton: {
+  inputError: { borderColor: palette.destructive },
+  errorText: { fontSize: 12, color: palette.destructive, marginTop: 4, marginLeft: 2 },
+  textArea: { minHeight: 90, textAlignVertical: "top", paddingTop: 12 },
+  areaInputWrapper: {
+    height: 48,
+    backgroundColor: palette.input,
+    borderRadius: radius.control,
+    paddingLeft: 14,
+    paddingRight: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "transparent",
+  },
+  areaInput: { flex: 1, fontSize: 15, color: palette.foreground },
+  unitBadge: {
+    backgroundColor: "rgba(212, 163, 115, 0.18)",
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  unitBadgeText: { fontSize: 12, fontWeight: "700", color: "#8a6a43" },
+  bottomBar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: palette.card,
+    borderTopWidth: 1,
+    borderColor: palette.border,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    ...shadowSoft,
+  },
+  submitBtn: {
+    height: 52,
+    backgroundColor: palette.primary,
+    borderRadius: radius.control,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 10,
-    backgroundColor: colors.secondary,
-    borderRadius: 12,
-    paddingVertical: 16,
-    marginTop: 32,
+    gap: 8,
+    ...shadowSoft,
   },
-  saveButtonText: { color: colors.white, fontSize: 17, fontWeight: "700" },
+  submitBtnText: { fontSize: 16, fontWeight: "700", color: palette.primaryForeground },
 });

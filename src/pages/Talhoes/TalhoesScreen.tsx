@@ -7,19 +7,20 @@ import {
   FlatList,
   TouchableOpacity,
   Alert,
-  SafeAreaView,
-  Platform,
   ActivityIndicator,
+  RefreshControl,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useNavigation, useRoute, RouteProp, useFocusEffect } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { RootStackParamList, Talhao } from "../../screens/Types";
-import { colors } from "../../components/Colors";
-import { fetchTalhoesByFazenda, deleteTalhao } from "../../services/api";
+import { RootStackParamList, Talhao, TalhaoResumo } from "../../screens/Types";
+import { fetchTalhoesByFazenda, fetchTalhaoResumo, deleteTalhao } from "../../services/api";
 import { localTalhoes } from "../../services/offlineStorage";
 import { useNetworkStatus } from "../../hooks/useNetworkStatus";
+import { palette, radius, shadowCard, shadowSoft } from "../../theme/tokens";
+import { formatNumber } from "../Fazendas/farmUtils";
 
 type NavigationProp = StackNavigationProp<RootStackParamList>;
 type RouteType = RouteProp<RootStackParamList, "TalhoesScreen">;
@@ -27,61 +28,68 @@ type RouteType = RouteProp<RootStackParamList, "TalhoesScreen">;
 export default function TalhoesScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<RouteType>();
+  const insets = useSafeAreaInsets();
   const { fazenda } = route.params;
   const { isOnline } = useNetworkStatus();
 
   const [talhoes, setTalhoes] = useState<Talhao[]>([]);
+  const [resumo, setResumo] = useState<TalhaoResumo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isFromCache, setIsFromCache] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const loadTalhoes = async () => {
-    setIsLoading(true);
+  const loadData = async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       if (isOnline) {
-        const result = await fetchTalhoesByFazenda(Number(fazenda.id));
-        setTalhoes(result.data);
-        await localTalhoes.upsertMany(result.data);
-        setIsFromCache(false);
+        const [talhoesRes, resumoRes] = await Promise.all([
+          fetchTalhoesByFazenda(Number(fazenda.id)),
+          fetchTalhaoResumo(Number(fazenda.id)).catch(() => null),
+        ]);
+        setTalhoes(talhoesRes.data || []);
+        if (resumoRes) setResumo(resumoRes);
+        await localTalhoes.upsertMany(talhoesRes.data || []);
       } else {
         const cached = await localTalhoes.getByFazenda(Number(fazenda.id));
-        setTalhoes(cached);
-        setIsFromCache(true);
+        setTalhoes(cached || []);
       }
     } catch (error: any) {
-      try {
-        const cached = await localTalhoes.getByFazenda(Number(fazenda.id));
-        setTalhoes(cached);
-        setIsFromCache(true);
-      } catch {
+      if (error?.status === 403) {
+        Alert.alert(
+          "Recurso Premium",
+          "A gestão de talhões requer um plano Premium. Contate o suporte para atualizar seu plano."
+        );
+      } else {
         Alert.alert("Erro", error?.message || "Não foi possível carregar os talhões.");
       }
     } finally {
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   };
 
   useFocusEffect(
     useCallback(() => {
-      loadTalhoes();
-    }, [isOnline])
+      loadData();
+    }, [fazenda.id, isOnline])
   );
 
   const handleDelete = (talhao: Talhao) => {
     Alert.alert(
-      "Remover Talhão",
-      `Deseja remover o talhão "${talhao.nome}"? Esta ação não pode ser desfeita.`,
+      "Excluir Talhão",
+      `Deseja realmente excluir permanentemente o talhão "${talhao.nome}"?`,
       [
         { text: "Cancelar", style: "cancel" },
         {
-          text: "Remover",
+          text: "Excluir",
           style: "destructive",
           onPress: async () => {
             try {
               await deleteTalhao(talhao.id);
               await localTalhoes.remove(talhao.id);
               setTalhoes((prev) => prev.filter((t) => t.id !== talhao.id));
+              Alert.alert("Sucesso", "Talhão excluído com sucesso.");
             } catch (err: any) {
-              Alert.alert("Erro", err?.message || "Não foi possível remover o talhão.");
+              Alert.alert("Erro", err?.message || "Não foi possível excluir o talhão.");
             }
           },
         },
@@ -89,169 +97,236 @@ export default function TalhoesScreen() {
     );
   };
 
-  const renderItem = ({ item }: { item: Talhao }) => (
-    <View style={styles.card}>
-      <View style={styles.cardHeader}>
-        <View style={styles.iconCircle}>
-          <Ionicons name="map-outline" size={22} color={colors.accent} />
+  const renderItem = ({ item }: { item: Talhao }) => {
+    const isAtivo = item.ativo !== false;
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={styles.iconCircle}>
+            <Ionicons name="grid" size={20} color={palette.primary} />
+          </View>
+          <View style={styles.cardInfo}>
+            <Text style={styles.cardTitle}>{item.nome}</Text>
+            <Text style={styles.cardSubtitle}>
+              {formatNumber(item.areaHa)} ha
+            </Text>
+          </View>
+          <View style={[styles.statusBadge, isAtivo ? styles.statusActive : styles.statusInactive]}>
+            <Text style={[styles.statusText, isAtivo ? styles.statusTextActive : styles.statusTextInactive]}>
+              {isAtivo ? "Ativo" : "Inativo"}
+            </Text>
+          </View>
         </View>
-        <View style={styles.cardInfo}>
-          <Text style={styles.cardTitle}>{item.nome}</Text>
-          <Text style={styles.cardSub}>{item.areaHa} ha</Text>
-        </View>
-      </View>
-      {item.observacao ? (
-        <Text style={styles.cardObs}>{item.observacao}</Text>
-      ) : null}
-      <View style={styles.cardActions}>
-        <TouchableOpacity
-          style={styles.editBtn}
-          onPress={() =>
-            navigation.navigate("AddTalhaoScreen", {
-              fazendaId: Number(fazenda.id),
-              talhao: item,
-            })
-          }
-        >
-          <Ionicons name="pencil-outline" size={16} color={colors.white} />
-          <Text style={styles.btnText}>Editar</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.deleteBtn}
-          onPress={() => handleDelete(item)}
-        >
-          <Ionicons name="trash-outline" size={16} color="#fff" />
-          <Text style={styles.btnText}>Remover</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
 
-  const ListEmptyComponent = () => (
-    <View style={styles.emptyContainer}>
-      <Ionicons name="map-outline" size={60} color="rgba(255,255,255,0.3)" />
-      <Text style={styles.emptyText}>Nenhum talhão cadastrado.</Text>
-      <Text style={styles.emptySubText}>
-        Talhões são parcelas da fazenda usadas para controlar plantios e custos.
-      </Text>
-    </View>
-  );
+        {item.observacao ? (
+          <Text style={styles.cardObs} numberOfLines={2}>
+            {item.observacao}
+          </Text>
+        ) : null}
+
+        <View style={styles.cardActions}>
+          <TouchableOpacity
+            style={styles.actionBtnSecondary}
+            onPress={() =>
+              navigation.navigate("AddTalhaoScreen", {
+                fazendaId: Number(fazenda.id),
+                talhao: item,
+              })
+            }
+            activeOpacity={0.8}
+          >
+            <Ionicons name="create-outline" size={16} color={palette.secondaryForeground} />
+            <Text style={styles.actionBtnSecondaryText}>Editar</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.actionBtnDanger}
+            onPress={() => handleDelete(item)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="trash-outline" size={16} color={palette.destructive} />
+            <Text style={styles.actionBtnDangerText}>Excluir</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
+    <View style={styles.screen}>
+      {/* ─── Header ────────────────────────────────────────────────────────── */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color={colors.white} />
+          <Ionicons name="arrow-back" size={22} color={palette.foreground} />
         </TouchableOpacity>
-        <View style={styles.headerCenter}>
+        <View style={styles.headerTitles}>
           <Text style={styles.headerTitle}>Talhões</Text>
-          <Text style={styles.headerSub}>{fazenda.nome}</Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {fazenda.nome}
+          </Text>
         </View>
         <TouchableOpacity
-          style={styles.addButton}
+          style={styles.addBtn}
           onPress={() =>
             navigation.navigate("AddTalhaoScreen", {
               fazendaId: Number(fazenda.id),
             })
           }
+          activeOpacity={0.85}
         >
-          <Ionicons name="add" size={24} color={colors.white} />
+          <Ionicons name="add" size={24} color={palette.primaryForeground} />
         </TouchableOpacity>
       </View>
 
-      {isFromCache && (
-        <View style={styles.cacheWarning}>
-          <Ionicons name="cloud-offline-outline" size={14} color="#FCD34D" />
-          <Text style={styles.cacheWarningText}>Exibindo dados locais (offline)</Text>
+      {/* ─── Resumo de Área no Topo ────────────────────────────────────────── */}
+      {resumo && (
+        <View style={styles.statsContainer}>
+          <View style={[styles.statTile, shadowSoft]}>
+            <Text style={styles.statLabel}>Total de Talhões</Text>
+            <Text style={styles.statValue}>{resumo.totalTalhoes}</Text>
+          </View>
+          <View style={[styles.statTile, shadowSoft]}>
+            <Text style={styles.statLabel}>Área Mapeada</Text>
+            <Text style={styles.statValue}>
+              {formatNumber(resumo.areaTotalHa)}{" "}
+              <Text style={styles.statUnit}>ha</Text>
+            </Text>
+          </View>
         </View>
       )}
 
-      <View style={styles.content}>
-        {isLoading ? (
-          <ActivityIndicator size="large" color={colors.white} style={{ marginTop: 40 }} />
-        ) : (
-          <FlatList
-            data={talhoes}
-            renderItem={renderItem}
-            keyExtractor={(item) => item.id.toString()}
-            showsVerticalScrollIndicator={false}
-            ListEmptyComponent={ListEmptyComponent}
-            contentContainerStyle={{ paddingTop: 10, paddingBottom: 20 }}
-          />
-        )}
-      </View>
-    </SafeAreaView>
+      {/* ─── Lista de Talhões ──────────────────────────────────────────────── */}
+      {isLoading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={palette.primary} />
+        </View>
+      ) : (
+        <FlatList
+          data={talhoes}
+          renderItem={renderItem}
+          keyExtractor={(item) => item.id.toString()}
+          contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 20 }]}
+          refreshControl={
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={() => {
+                setIsRefreshing(true);
+                loadData(true);
+              }}
+              colors={[palette.primary]}
+            />
+          }
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="grid-outline" size={54} color={palette.mutedForeground} />
+              <Text style={styles.emptyTitle}>Nenhum talhão cadastrado</Text>
+              <Text style={styles.emptySubtitle}>
+                Cadastre as parcelas de terra desta fazenda para gerenciar plantios, custos e operações agrícolas.
+              </Text>
+            </View>
+          }
+        />
+      )}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#1E322D" },
+  screen: { flex: 1, backgroundColor: palette.background },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    paddingTop: Platform.OS === "android" ? 40 : 15,
-    backgroundColor: colors.primary,
+    paddingHorizontal: 20,
+    paddingBottom: 16,
+    gap: 12,
   },
-  backButton: { padding: 4, marginRight: 8 },
-  headerCenter: { flex: 1 },
-  headerTitle: { color: colors.white, fontSize: 20, fontWeight: "bold" },
-  headerSub: { color: "rgba(255,255,255,0.7)", fontSize: 13 },
-  addButton: { padding: 8 },
-  cacheWarning: {
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: "rgba(180,83,9,0.3)",
-    paddingVertical: 6,
-    paddingHorizontal: 16,
-    gap: 6,
-  },
-  cacheWarningText: { color: "#FCD34D", fontSize: 12 },
-  content: { flex: 1, paddingHorizontal: 16 },
-  card: {
-    backgroundColor: "rgba(255,255,255,0.07)",
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-  },
-  cardHeader: { flexDirection: "row", alignItems: "center", marginBottom: 8 },
-  iconCircle: {
+  backButton: {
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: "rgba(212,163,115,0.15)",
-    justifyContent: "center",
+    backgroundColor: palette.card,
     alignItems: "center",
-    marginRight: 12,
+    justifyContent: "center",
+    ...shadowSoft,
+  },
+  headerTitles: { flex: 1 },
+  headerTitle: { fontSize: 20, fontWeight: "700", color: palette.foreground },
+  headerSubtitle: { fontSize: 13, color: palette.mutedForeground, marginTop: 2 },
+  addBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: palette.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    ...shadowSoft,
+  },
+  statsContainer: {
+    flexDirection: "row",
+    gap: 12,
+    paddingHorizontal: 20,
+    marginBottom: 12,
+  },
+  statTile: {
+    flex: 1,
+    backgroundColor: palette.card,
+    borderRadius: radius.control,
+    padding: 14,
+  },
+  statLabel: { fontSize: 12, color: palette.mutedForeground, fontWeight: "500" },
+  statValue: { fontSize: 18, fontWeight: "700", color: palette.foreground, marginTop: 4 },
+  statUnit: { fontSize: 13, color: palette.accentText, fontWeight: "700" },
+  listContent: { paddingHorizontal: 20, paddingTop: 4, gap: 12 },
+  card: {
+    backgroundColor: palette.card,
+    borderRadius: radius.card,
+    padding: 16,
+    ...shadowCard,
+  },
+  cardHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  iconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: palette.secondary,
+    alignItems: "center",
+    justifyContent: "center",
   },
   cardInfo: { flex: 1 },
-  cardTitle: { color: colors.white, fontSize: 17, fontWeight: "700" },
-  cardSub: { color: colors.accent, fontSize: 13, marginTop: 2 },
-  cardObs: { color: "rgba(255,255,255,0.6)", fontSize: 13, marginBottom: 10 },
-  cardActions: { flexDirection: "row", gap: 10, marginTop: 4 },
-  editBtn: {
+  cardTitle: { fontSize: 16, fontWeight: "700", color: palette.foreground },
+  cardSubtitle: { fontSize: 13, color: palette.accentText, fontWeight: "600", marginTop: 2 },
+  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 12 },
+  statusActive: { backgroundColor: "rgba(75, 121, 64, 0.12)" },
+  statusInactive: { backgroundColor: palette.muted },
+  statusText: { fontSize: 11, fontWeight: "700" },
+  statusTextActive: { color: palette.primary },
+  statusTextInactive: { color: palette.mutedForeground },
+  cardObs: { fontSize: 13, color: palette.mutedForeground, marginTop: 10, lineHeight: 18 },
+  cardActions: { flexDirection: "row", gap: 10, marginTop: 14 },
+  actionBtnSecondary: {
     flex: 1,
+    height: 38,
+    borderRadius: radius.control,
+    backgroundColor: palette.secondary,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "rgba(255,255,255,0.1)",
   },
-  deleteBtn: {
+  actionBtnSecondaryText: { fontSize: 13, fontWeight: "600", color: palette.secondaryForeground },
+  actionBtnDanger: {
     flex: 1,
+    height: 38,
+    borderRadius: radius.control,
+    backgroundColor: palette.destructiveSoft,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: "rgba(220,53,69,0.3)",
   },
-  btnText: { color: colors.white, fontSize: 14, fontWeight: "600" },
-  emptyContainer: { alignItems: "center", marginTop: 60, paddingHorizontal: 20 },
-  emptyText: { color: "white", fontSize: 18, fontWeight: "bold", marginTop: 16, textAlign: "center" },
-  emptySubText: { color: "rgba(255,255,255,0.6)", fontSize: 14, marginTop: 8, textAlign: "center" },
+  actionBtnDangerText: { fontSize: 13, fontWeight: "600", color: palette.destructive },
+  loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
+  emptyContainer: { alignItems: "center", justifyContent: "center", marginTop: 60, paddingHorizontal: 30 },
+  emptyTitle: { fontSize: 18, fontWeight: "700", color: palette.foreground, marginTop: 16 },
+  emptySubtitle: { fontSize: 13, color: palette.mutedForeground, textAlign: "center", marginTop: 6, lineHeight: 18 },
 });

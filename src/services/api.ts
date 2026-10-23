@@ -8,6 +8,9 @@ import {
   Farm,
   Cultivar,
   Talhao,
+  CreateTalhaoInput,
+  TalhaoResumo,
+  TalhaoMapaFeatureCollection,
   OperacaoPlantio,
   Aplicacao,
   ProdutoEstoque,
@@ -197,14 +200,35 @@ export const activateFarm = async (id: string | number): Promise<Farm> => {
 // ─── TALHÃO ──────────────────────────────────────────────────────────────────
 
 export const fetchTalhoesByFazenda = async (
-  idFazenda: number
+  idFazenda: number,
+  page = 1,
+  pageSize = 50
 ): Promise<{ data: Talhao[]; count: number }> => {
-  const { data } = await api.get(`/talhao/fazenda/${idFazenda}`);
+  const { data } = await api.get(`/talhao/fazenda/${idFazenda}`, {
+    params: { page, pageSize },
+  });
+  return data;
+};
+
+export const fetchTalhaoResumo = async (idFazenda: number): Promise<TalhaoResumo> => {
+  const { data } = await api.get(`/talhao/fazenda/${idFazenda}/resumo`);
+  return data;
+};
+
+export const fetchResumoTalhoes = fetchTalhaoResumo; // alias de compatibilidade
+
+export const fetchTalhaoMapa = async (idFazenda: number): Promise<TalhaoMapaFeatureCollection> => {
+  const { data } = await api.get(`/talhao/fazenda/${idFazenda}/mapa`);
+  return data;
+};
+
+export const fetchTalhaoById = async (id: number): Promise<Talhao> => {
+  const { data } = await api.get(`/talhao/${id}`);
   return data;
 };
 
 export const createTalhao = async (
-  talhaoData: Omit<Talhao, "id" | "ativo">
+  talhaoData: CreateTalhaoInput
 ): Promise<Talhao> => {
   const { data } = await api.post("/talhao", talhaoData);
   return data;
@@ -212,7 +236,7 @@ export const createTalhao = async (
 
 export const updateTalhao = async (
   id: number,
-  talhaoData: Partial<Omit<Talhao, "id">>
+  talhaoData: Partial<CreateTalhaoInput>
 ): Promise<Talhao> => {
   const { data } = await api.put(`/talhao/${id}`, talhaoData);
   return data;
@@ -222,9 +246,14 @@ export const deleteTalhao = async (id: number): Promise<void> => {
   await api.delete(`/talhao/${id}`);
 };
 
-export const fetchResumoTalhoes = async (idFazenda: number) => {
-  const { data } = await api.get(`/talhao/fazenda/${idFazenda}/resumo`);
-  return data; // { areaTotalHa, totalTalhoes, talhoes }
+export const deactivateTalhao = async (id: number): Promise<Talhao> => {
+  const { data } = await api.patch(`/talhao/${id}/desativar`);
+  return data;
+};
+
+export const activateTalhao = async (id: number): Promise<Talhao> => {
+  const { data } = await api.patch(`/talhao/${id}/ativar`);
+  return data;
 };
 
 // ─── CULTIVAR ─────────────────────────────────────────────────────────────────

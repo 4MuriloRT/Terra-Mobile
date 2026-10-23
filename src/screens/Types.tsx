@@ -16,15 +16,53 @@ export type Farm = {
   ativo: boolean;
 };
 
+// ─── GEOJSON & GEOMETRIA ──────────────────────────────────────────────────────
+export type GeoJsonPolygon = {
+  type: "Polygon";
+  coordinates: [number, number][][]; // [[[lng, lat], [lng, lat], ...]]
+};
+
 // ─── TALHÃO ──────────────────────────────────────────────────────────────────
 export type Talhao = {
   id: number;
   idFazenda: number;
   nome: string;
   areaHa: number;
-  geometria?: Record<string, unknown>; // GeoJSON
+  geometria?: GeoJsonPolygon | Record<string, unknown>;
   observacao?: string;
   ativo: boolean;
+};
+
+export type CreateTalhaoInput = {
+  idFazenda: number;
+  nome: string;
+  areaHa: number;
+  geometria?: GeoJsonPolygon | Record<string, unknown>;
+  observacao?: string;
+  ativo?: boolean;
+};
+
+export type TalhaoResumo = {
+  areaTotalHa: number;
+  totalTalhoes: number;
+  talhoes: {
+    id: number;
+    nome: string;
+    areaHa: number;
+  }[];
+};
+
+export type TalhaoMapaFeatureCollection = {
+  type: "FeatureCollection";
+  features: {
+    type: "Feature";
+    geometry: GeoJsonPolygon;
+    properties: {
+      id: number;
+      nome: string;
+      areaHa: number;
+    };
+  }[];
 };
 
 // ─── ZONA DE MANEJO ──────────────────────────────────────────────────────────
