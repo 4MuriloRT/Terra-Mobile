@@ -140,7 +140,7 @@ export default function CultivosScreen() {
           <FlatList
             data={cultivares}
             renderItem={renderItem}
-            keyExtractor={(item) => item.id}
+            keyExtractor={(item) => String(item.id)}
             showsVerticalScrollIndicator={false}
             ListEmptyComponent={
               <View style={styles.emptyContainer}>

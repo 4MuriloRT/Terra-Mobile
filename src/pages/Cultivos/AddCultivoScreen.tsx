@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   View,
   Text,
-  TextInput,
   TouchableOpacity,
   ScrollView,
   StyleSheet,
@@ -12,13 +11,45 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useNavigation, useRoute, RouteProp } from "@react-navigation/native";
+import { useNavigation, useRoute, RouteProp, useFocusEffect } from "@react-navigation/native";
 import { StackNavigationProp } from "@react-navigation/stack";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { RootStackParamList, Cultivar } from "../../screens/Types";
+import {
+  RootStackParamList,
+  Fornecedor,
+  Praga,
+  TipoPlanta,
+  TipoSolo,
+} from "../../screens/Types";
 import { colors } from "../../components/Colors";
-import { createCultivar, updateCultivar } from "../../services/api";
-import { CustomPicker } from "../../components/CustomPicker";
+import {
+  createCultivar,
+  updateCultivar,
+  createPraga,
+  fetchFornecedores,
+  fetchPragas,
+} from "../../services/api";
+import {
+  FormSection,
+  FormRow,
+  FormColumn,
+  FormInput,
+  SelectField,
+  SegmentedField,
+} from "../../components/FormFields";
+import {
+  maskDate,
+  isoToBrDate,
+  brDateToISO,
+  isValidBrDate,
+  compareBrDates,
+  parseNumber,
+  numberToInput,
+  isBlank,
+  toInt,
+  validateNumber,
+  NumberRule,
+} from "../../utils/formUtils";
 
 type NavigationProp = StackNavigationProp<
   RootStackParamList,
@@ -28,29 +59,6 @@ type AddCultivoScreenRouteProp = RouteProp<
   RootStackParamList,
   "AddCultivoScreen"
 >;
-
-// --- FUNÇÕES DE FORMATAÇÃO DE DATA ---
-const maskDate = (text: string) => {
-  let digits = text.replace(/\D/g, "").slice(0, 8);
-  if (digits.length > 4)
-    return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
-  if (digits.length > 2) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
-  return digits;
-};
-
-const toAPIDate = (dateString: string) => {
-  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(dateString)) return null;
-  const [day, month, year] = dateString.split("/");
-  return new Date(
-    Date.UTC(Number(year), Number(month) - 1, Number(day))
-  ).toISOString();
-};
-
-const fromAPIDate = (dateString: string) => {
-  if (!dateString || !/^\d{4}-\d{2}-\d{2}/.test(dateString)) return "";
-  const [year, month, day] = dateString.split("T")[0].split("-");
-  return `${day}/${month}/${year}`;
-};
 
 // --- OPÇÕES PARA OS SELETORES ---
 const tipoPlantaOptions = [
@@ -80,6 +88,14 @@ const tipoSoloOptions = [
   { label: "Vertissolo", value: "VERTISSOLO" },
 ];
 
+type PragaMode = "none" | "existing" | "new";
+
+const pragaModeOptions: { label: string; value: PragaMode }[] = [
+  { label: "Nenhuma", value: "none" },
+  { label: "Existente", value: "existing" },
+  { label: "Nova", value: "new" },
+];
+
 export default function AddCultivoScreen() {
   const navigation = useNavigation<NavigationProp>();
   const route = useRoute<AddCultivoScreenRouteProp>();
@@ -87,6 +103,8 @@ export default function AddCultivoScreen() {
   const isEditMode = !!cultivarToEdit;
 
   const [isLoading, setIsLoading] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
   // --- Estados do formulário ---
   const [nomeCientifico, setNomeCientifico] = useState("");
   const [nomePopular, setNomePopular] = useState("");
@@ -100,12 +118,23 @@ export default function AddCultivoScreen() {
   const [aduboNitrogenio, setAduboNitrogenio] = useState("");
   const [aduboFosforo, setAduboFosforo] = useState("");
   const [aduboPotassio, setAduboPotassio] = useState("");
-  const [aduboCalcio, setAduboCalcio] = useState(""); // Adicionado
-  const [aduboMagnesio, setAduboMagnesio] = useState(""); // Adicionado
+  const [aduboCalcio, setAduboCalcio] = useState("");
+  const [aduboMagnesio, setAduboMagnesio] = useState("");
   const [tempoCicloDias, setTempoCicloDias] = useState("");
   const [densidadePlantio, setDensidadePlantio] = useState("");
   const [densidadeColheita, setDensidadeColheita] = useState("");
   const [observacao, setObservacao] = useState("");
+
+  // --- Relacionamentos: Fornecedor e Praga ---
+  const [idFornecedor, setIdFornecedor] = useState("");
+  const [pragaMode, setPragaMode] = useState<PragaMode>("none");
+  const [idPraga, setIdPraga] = useState("");
+  const [novaPragaCientifico, setNovaPragaCientifico] = useState("");
+  const [novaPragaComum, setNovaPragaComum] = useState("");
+  const [novaPragaDescricao, setNovaPragaDescricao] = useState("");
+  const [fornecedores, setFornecedores] = useState<Fornecedor[]>([]);
+  const [pragas, setPragas] = useState<Praga[]>([]);
+  const [loadingRefs, setLoadingRefs] = useState(true);
 
   useEffect(() => {
     if (isEditMode && cultivarToEdit) {
@@ -113,55 +142,206 @@ export default function AddCultivoScreen() {
       setNomePopular(cultivarToEdit.nomePopular || "");
       setTipoPlanta(cultivarToEdit.tipoPlanta || "");
       setTipoSolo(cultivarToEdit.tipoSolo || "");
-      setPhSolo(cultivarToEdit.phSolo?.toString() || "");
-      setDataPlantioInicio(fromAPIDate(cultivarToEdit.dataPlantioInicio));
-      setDataPlantioFim(fromAPIDate(cultivarToEdit.dataPlantioFim));
-      setPeriodoDias(cultivarToEdit.periodoDias?.toString() || "");
-      setMmAgua(cultivarToEdit.mmAgua?.toString() || "");
-      setAduboNitrogenio(cultivarToEdit.aduboNitrogenio?.toString() || "");
-      setAduboFosforo(cultivarToEdit.aduboFosforo?.toString() || "");
-      setAduboPotassio(cultivarToEdit.aduboPotassio?.toString() || "");
-      setAduboCalcio(cultivarToEdit.aduboCalcio?.toString() || ""); // Adicionado
-      setAduboMagnesio(cultivarToEdit.aduboMagnesio?.toString() || ""); // Adicionado
-      setTempoCicloDias(cultivarToEdit.tempoCicloDias?.toString() || "");
-      setDensidadePlantio(cultivarToEdit.densidadePlantio?.toString() || "");
-      setDensidadeColheita(cultivarToEdit.densidadeColheita?.toString() || "");
+      setPhSolo(numberToInput(cultivarToEdit.phSolo));
+      setDataPlantioInicio(isoToBrDate(cultivarToEdit.dataPlantioInicio));
+      setDataPlantioFim(isoToBrDate(cultivarToEdit.dataPlantioFim));
+      setPeriodoDias(numberToInput(cultivarToEdit.periodoDias));
+      setMmAgua(numberToInput(cultivarToEdit.mmAgua));
+      setAduboNitrogenio(numberToInput(cultivarToEdit.aduboNitrogenio));
+      setAduboFosforo(numberToInput(cultivarToEdit.aduboFosforo));
+      setAduboPotassio(numberToInput(cultivarToEdit.aduboPotassio));
+      setAduboCalcio(numberToInput(cultivarToEdit.aduboCalcio));
+      setAduboMagnesio(numberToInput(cultivarToEdit.aduboMagnesio));
+      setTempoCicloDias(numberToInput(cultivarToEdit.tempoCicloDias));
+      setDensidadePlantio(numberToInput(cultivarToEdit.densidadePlantio));
+      setDensidadeColheita(numberToInput(cultivarToEdit.densidadeColheita));
       setObservacao(cultivarToEdit.observacao || "");
+      // O back-end devolve os objetos aninhados (não os ids soltos).
+      if (cultivarToEdit.fornecedor?.id) setIdFornecedor(String(cultivarToEdit.fornecedor.id));
+      if (cultivarToEdit.praga?.id) {
+        setPragaMode("existing");
+        setIdPraga(String(cultivarToEdit.praga.id));
+      }
     }
   }, [isEditMode, cultivarToEdit]);
 
+  // Recarrega ao voltar de "Cadastrar fornecedor".
+  const loadRefs = useCallback(async () => {
+    setLoadingRefs(true);
+    const [forn, prag] = await Promise.allSettled([fetchFornecedores(), fetchPragas()]);
+    if (forn.status === "fulfilled") setFornecedores(forn.value?.data ?? []);
+    if (prag.status === "fulfilled") setPragas(prag.value?.data ?? []);
+    setLoadingRefs(false);
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadRefs();
+    }, [loadRefs])
+  );
+
+  const fornecedorOptions = useMemo(() => {
+    const list = fornecedores.map((f) => ({
+      label: f.nomeFantasia || f.razaoSocial,
+      value: String(f.id),
+    }));
+    // Garante o rótulo do fornecedor já vinculado mesmo que não venha na lista.
+    const linked = cultivarToEdit?.fornecedor;
+    if (linked && !list.some((o) => o.value === String(linked.id))) {
+      list.unshift({ label: linked.nomeFantasia || linked.razaoSocial, value: String(linked.id) });
+    }
+    return list;
+  }, [fornecedores, cultivarToEdit]);
+
+  const pragaOptions = useMemo(() => {
+    const toOption = (p: Praga) => ({
+      label: `${p.nomeComum} (${p.nomeCientifico})`,
+      value: String(p.id),
+    });
+    const list = pragas.map(toOption);
+    const linked = cultivarToEdit?.praga;
+    if (linked && !list.some((o) => o.value === String(linked.id))) list.unshift(toOption(linked));
+    return list;
+  }, [pragas, cultivarToEdit]);
+
+  // --- Helpers de formulário ---
+  const clearError = (key: string) =>
+    setErrors((prev) => {
+      if (!prev[key]) return prev;
+      const { [key]: _removed, ...rest } = prev;
+      return rest;
+    });
+
+  /** Atualiza o campo e remove o erro dele assim que o usuário volta a digitar. */
+  const bind = (key: string, setter: (v: string) => void) => (value: string) => {
+    setter(value);
+    clearError(key);
+  };
+
+  const validate = (): boolean => {
+    const e: Record<string, string> = {};
+
+    const requireText = (key: string, value: string, label: string) => {
+      if (isBlank(value)) e[key] = `Informe ${label}.`;
+    };
+
+    const checkNumber = (key: string, text: string, rule: NumberRule) => {
+      const message = validateNumber(text, rule);
+      if (message) e[key] = message;
+    };
+
+    requireText("nomeCientifico", nomeCientifico, "o nome científico");
+    requireText("nomePopular", nomePopular, "o nome popular");
+    if (!tipoPlanta) e.tipoPlanta = "Selecione o tipo de planta.";
+    if (!tipoSolo) e.tipoSolo = "Selecione o tipo de solo.";
+
+    // Datas: obrigatórias, reais (sem 31/02) e fim ≥ início.
+    if (!isValidBrDate(dataPlantioInicio)) e.dataPlantioInicio = "Data inválida (DD/MM/AAAA).";
+    if (!isValidBrDate(dataPlantioFim)) e.dataPlantioFim = "Data inválida (DD/MM/AAAA).";
+    if (!e.dataPlantioInicio && !e.dataPlantioFim && compareBrDates(dataPlantioFim, dataPlantioInicio) < 0) {
+      e.dataPlantioFim = "O fim não pode ser anterior ao início.";
+    }
+
+    checkNumber("tempoCicloDias", tempoCicloDias, { label: "o ciclo total", required: true, min: 0, exclusiveMin: true, integer: true });
+    checkNumber("periodoDias", periodoDias, { label: "a janela de plantio", required: true, min: 0, exclusiveMin: true, integer: true });
+    checkNumber("mmAgua", mmAgua, { label: "a água necessária (mm)", required: true, min: 0 });
+    checkNumber("phSolo", phSolo, { label: "o pH ideal", required: true, min: 0, max: 14 });
+    checkNumber("aduboNitrogenio", aduboNitrogenio, { label: "N", required: true, min: 0 });
+    checkNumber("aduboFosforo", aduboFosforo, { label: "P", required: true, min: 0 });
+    checkNumber("aduboPotassio", aduboPotassio, { label: "K", required: true, min: 0 });
+    checkNumber("aduboCalcio", aduboCalcio, { label: "Ca", min: 0 });
+    checkNumber("aduboMagnesio", aduboMagnesio, { label: "Mg", min: 0 });
+    checkNumber("densidadePlantio", densidadePlantio, { label: "a densidade de plantio", required: true, min: 0, exclusiveMin: true });
+    checkNumber("densidadeColheita", densidadeColheita, { label: "a população na colheita", required: true, min: 0, exclusiveMin: true });
+
+    if (pragaMode === "existing" && !idPraga) e.idPraga = "Selecione a praga.";
+    if (pragaMode === "new") {
+      requireText("novaPragaCientifico", novaPragaCientifico, "o nome científico da praga");
+      requireText("novaPragaComum", novaPragaComum, "o nome comum da praga");
+      if (novaPragaCientifico.trim().length > 255) e.novaPragaCientifico = "Máximo de 255 caracteres.";
+      if (novaPragaComum.trim().length > 255) e.novaPragaComum = "Máximo de 255 caracteres.";
+    }
+
+    setErrors(e);
+    const messages = Object.values(e);
+    if (messages.length > 0) {
+      Alert.alert(
+        "Revise o formulário",
+        messages.length === 1
+          ? messages[0]
+          : `${messages.length} campos precisam de atenção. Os erros estão destacados em vermelho.`
+      );
+      return false;
+    }
+    return true;
+  };
+
   const handleCreateOrUpdate = async () => {
+    if (!validate()) return;
+
     setIsLoading(true);
     try {
       const token = await AsyncStorage.getItem("@TerraManager:token");
       if (!token) throw new Error("Sessão expirada.");
 
-      const cultivarData = {
-        nomeCientifico,
-        nomePopular,
-        tipoPlanta,
-        tipoSolo,
-        observacao,
-        phSolo: parseFloat(phSolo.replace(",", ".")) || 0,
-        dataPlantioInicio: toAPIDate(dataPlantioInicio)!,
-        dataPlantioFim: toAPIDate(dataPlantioFim)!,
-        periodoDias: parseInt(periodoDias, 10) || 0,
-        mmAgua: parseInt(mmAgua, 10) || 0,
-        aduboNitrogenio: parseInt(aduboNitrogenio, 10) || 0,
-        aduboFosforo: parseInt(aduboFosforo, 10) || 0,
-        aduboPotassio: parseInt(aduboPotassio, 10) || 0,
-        aduboCalcio: parseInt(aduboCalcio, 10) || 0, // Adicionado
-        aduboMagnesio: parseInt(aduboMagnesio, 10) || 0, // Adicionado
-        tempoCicloDias: parseInt(tempoCicloDias, 10) || 0,
-        densidadePlantio: parseInt(densidadePlantio, 10) || 0,
-        densidadeColheita: parseInt(densidadeColheita, 10) || 0,
+      const num = (text: string) => {
+        const v = parseNumber(text);
+        return v === undefined || Number.isNaN(v) ? undefined : v;
+      };
+
+      const base = {
+        nomeCientifico: nomeCientifico.trim(),
+        nomePopular: nomePopular.trim(),
+        tipoPlanta: tipoPlanta as TipoPlanta,
+        tipoSolo: tipoSolo as TipoSolo,
+        observacao: observacao.trim() || undefined,
+        phSolo: num(phSolo),
+        dataPlantioInicio: brDateToISO(dataPlantioInicio) ?? undefined,
+        dataPlantioFim: brDateToISO(dataPlantioFim) ?? undefined,
+        periodoDias: toInt(num(periodoDias)), // Int no Prisma
+        mmAgua: num(mmAgua),
+        aduboNitrogenio: num(aduboNitrogenio),
+        aduboFosforo: num(aduboFosforo),
+        aduboPotassio: num(aduboPotassio),
+        aduboCalcio: num(aduboCalcio),
+        aduboMagnesio: num(aduboMagnesio),
+        tempoCicloDias: toInt(num(tempoCicloDias)), // Int no Prisma
+        densidadePlantio: num(densidadePlantio),
+        densidadeColheita: num(densidadeColheita),
       };
 
       if (isEditMode && cultivarToEdit) {
-        await updateCultivar(cultivarToEdit.id, cultivarData);
+        // PUT genérico: não aceita a praga aninhada → cria a praga antes e envia só o id.
+        let idPragaFinal: number | null = null;
+        if (pragaMode === "existing") idPragaFinal = Number(idPraga);
+        if (pragaMode === "new") {
+          const created = await createPraga({
+            nomeCientifico: novaPragaCientifico.trim(),
+            nomeComum: novaPragaComum.trim(),
+            descricao: novaPragaDescricao.trim() || undefined,
+          });
+          idPragaFinal = created.id;
+        }
+        await updateCultivar(cultivarToEdit.id, {
+          ...base,
+          idFornecedor: idFornecedor ? Number(idFornecedor) : null,
+          idPraga: idPragaFinal,
+        });
         Alert.alert("Sucesso!", "Cultivar atualizado com sucesso.");
       } else {
-        await createCultivar(cultivarData as Omit<Cultivar, "id">);
+        await createCultivar({
+          ...base,
+          idFornecedor: idFornecedor ? Number(idFornecedor) : undefined,
+          idPraga: pragaMode === "existing" ? Number(idPraga) : undefined,
+          praga:
+            pragaMode === "new"
+              ? {
+                  nomeCientifico: novaPragaCientifico.trim(),
+                  nomeComum: novaPragaComum.trim(),
+                  descricao: novaPragaDescricao.trim() || undefined,
+                }
+              : undefined,
+        });
         Alert.alert("Sucesso!", "Cultivar cadastrado com sucesso.");
       }
       navigation.goBack();
@@ -196,211 +376,295 @@ export default function AddCultivoScreen() {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.sectionTitle}>Informações Gerais</Text>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Nome Científico</Text>
-              <TextInput
-                style={styles.input}
+          <FormSection title="Informações Gerais" />
+          <FormRow>
+            <FormColumn>
+              <FormInput
+                label="Nome Científico"
+                required
                 value={nomeCientifico}
-                onChangeText={setNomeCientifico}
+                onChangeText={bind("nomeCientifico", setNomeCientifico)}
                 placeholder="Ex: Glycine max"
+                error={errors.nomeCientifico}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Nome Popular</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+            <FormColumn>
+              <FormInput
+                label="Nome Popular"
+                required
                 value={nomePopular}
-                onChangeText={setNomePopular}
+                onChangeText={bind("nomePopular", setNomePopular)}
                 placeholder="Ex: Soja"
+                error={errors.nomePopular}
               />
-            </View>
-          </View>
+            </FormColumn>
+          </FormRow>
 
-          <Text style={styles.sectionTitle}>Especificações da Planta</Text>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Tipo de Planta</Text>
-              <CustomPicker
-                selectedValue={tipoPlanta}
-                onValueChange={setTipoPlanta}
+          <FormSection title="Especificações da Planta" />
+          <FormRow>
+            <FormColumn>
+              <SelectField
+                label="Tipo de Planta"
+                required
+                value={tipoPlanta}
+                onChange={bind("tipoPlanta", setTipoPlanta)}
                 options={tipoPlantaOptions}
-                placeholder="Selecione..."
+                error={errors.tipoPlanta}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Tipo de Solo Ideal</Text>
-              <CustomPicker
-                selectedValue={tipoSolo}
-                onValueChange={setTipoSolo}
+            </FormColumn>
+            <FormColumn>
+              <SelectField
+                label="Tipo de Solo Ideal"
+                required
+                value={tipoSolo}
+                onChange={bind("tipoSolo", setTipoSolo)}
                 options={tipoSoloOptions}
-                placeholder="Selecione..."
+                error={errors.tipoSolo}
               />
-            </View>
-          </View>
+            </FormColumn>
+          </FormRow>
 
-          <Text style={styles.sectionTitle}>Ciclo e Plantio</Text>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Início do Plantio</Text>
-              <TextInput
-                style={styles.input}
+          <FormSection title="Ciclo e Plantio" />
+          <FormRow>
+            <FormColumn>
+              <FormInput
+                label="Início do Plantio"
+                required
                 value={dataPlantioInicio}
-                onChangeText={(text) => setDataPlantioInicio(maskDate(text))}
+                onChangeText={(text) => bind("dataPlantioInicio", setDataPlantioInicio)(maskDate(text))}
                 keyboardType="numeric"
                 placeholder="DD/MM/AAAA"
                 maxLength={10}
+                error={errors.dataPlantioInicio}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Fim do Plantio</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+            <FormColumn>
+              <FormInput
+                label="Fim do Plantio"
+                required
                 value={dataPlantioFim}
-                onChangeText={(text) => setDataPlantioFim(maskDate(text))}
+                onChangeText={(text) => bind("dataPlantioFim", setDataPlantioFim)(maskDate(text))}
                 keyboardType="numeric"
                 placeholder="DD/MM/AAAA"
                 maxLength={10}
+                error={errors.dataPlantioFim}
               />
-            </View>
-          </View>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Ciclo Total (dias)</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+          </FormRow>
+          <FormRow>
+            <FormColumn>
+              <FormInput
+                label="Ciclo Total (dias)"
+                required
                 value={tempoCicloDias}
-                onChangeText={setTempoCicloDias}
-                keyboardType="numeric"
+                onChangeText={bind("tempoCicloDias", setTempoCicloDias)}
+                keyboardType="number-pad"
                 placeholder="Ex: 150"
+                error={errors.tempoCicloDias}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Janela de Plantio (dias)</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+            <FormColumn>
+              <FormInput
+                label="Janela de Plantio (dias)"
+                required
                 value={periodoDias}
-                onChangeText={setPeriodoDias}
-                keyboardType="numeric"
+                onChangeText={bind("periodoDias", setPeriodoDias)}
+                keyboardType="number-pad"
                 placeholder="Ex: 120"
+                error={errors.periodoDias}
               />
-            </View>
-          </View>
+            </FormColumn>
+          </FormRow>
 
-          <Text style={styles.sectionTitle}>Necessidades e Adubação</Text>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Água (mm)</Text>
-              <TextInput
-                style={styles.input}
+          <FormSection title="Necessidades e Adubação" />
+          <FormRow>
+            <FormColumn>
+              <FormInput
+                label="Água (mm)"
+                required
                 value={mmAgua}
-                onChangeText={setMmAgua}
-                keyboardType="numeric"
+                onChangeText={bind("mmAgua", setMmAgua)}
+                keyboardType="decimal-pad"
                 placeholder="Ex: 800"
+                error={errors.mmAgua}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>pH Ideal do Solo</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+            <FormColumn>
+              <FormInput
+                label="pH Ideal do Solo"
+                required
                 value={phSolo}
-                onChangeText={setPhSolo}
-                keyboardType="numeric"
-                placeholder="Ex: 6.5"
+                onChangeText={bind("phSolo", setPhSolo)}
+                keyboardType="decimal-pad"
+                placeholder="Ex: 6,5"
+                error={errors.phSolo}
               />
-            </View>
-          </View>
+            </FormColumn>
+          </FormRow>
           <Text style={styles.subSectionTitle}>Adubação (kg/ha)</Text>
-          <View style={styles.row}>
+          <View style={styles.aduboRow}>
             <View style={styles.aduboColumn}>
-              <Text style={styles.inputLabel}>N</Text>
-              <TextInput
-                style={styles.input}
+              <FormInput
+                label="N"
+                required
                 value={aduboNitrogenio}
-                onChangeText={setAduboNitrogenio}
-                keyboardType="numeric"
+                onChangeText={bind("aduboNitrogenio", setAduboNitrogenio)}
+                keyboardType="decimal-pad"
                 placeholder="kg/ha"
+                error={errors.aduboNitrogenio}
               />
             </View>
             <View style={styles.aduboColumn}>
-              <Text style={styles.inputLabel}>P</Text>
-              <TextInput
-                style={styles.input}
+              <FormInput
+                label="P"
+                required
                 value={aduboFosforo}
-                onChangeText={setAduboFosforo}
-                keyboardType="numeric"
+                onChangeText={bind("aduboFosforo", setAduboFosforo)}
+                keyboardType="decimal-pad"
                 placeholder="kg/ha"
+                error={errors.aduboFosforo}
               />
             </View>
             <View style={styles.aduboColumn}>
-              <Text style={styles.inputLabel}>K</Text>
-              <TextInput
-                style={styles.input}
+              <FormInput
+                label="K"
+                required
                 value={aduboPotassio}
-                onChangeText={setAduboPotassio}
-                keyboardType="numeric"
+                onChangeText={bind("aduboPotassio", setAduboPotassio)}
+                keyboardType="decimal-pad"
                 placeholder="kg/ha"
+                error={errors.aduboPotassio}
               />
             </View>
-            {/* CAMPOS ADICIONADOS */}
             <View style={styles.aduboColumn}>
-              <Text style={styles.inputLabel}>Ca</Text>
-              <TextInput
-                style={styles.input}
+              <FormInput
+                label="Ca"
                 value={aduboCalcio}
-                onChangeText={setAduboCalcio}
-                keyboardType="numeric"
+                onChangeText={bind("aduboCalcio", setAduboCalcio)}
+                keyboardType="decimal-pad"
                 placeholder="kg/ha"
+                error={errors.aduboCalcio}
               />
             </View>
             <View style={styles.aduboColumn}>
-              <Text style={styles.inputLabel}>Mg</Text>
-              <TextInput
-                style={styles.input}
+              <FormInput
+                label="Mg"
                 value={aduboMagnesio}
-                onChangeText={setAduboMagnesio}
-                keyboardType="numeric"
+                onChangeText={bind("aduboMagnesio", setAduboMagnesio)}
+                keyboardType="decimal-pad"
                 placeholder="kg/ha"
+                error={errors.aduboMagnesio}
               />
             </View>
           </View>
 
-          <Text style={styles.sectionTitle}>Densidade (plantas/ha)</Text>
-          <View style={styles.row}>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>Densidade de Plantio</Text>
-              <TextInput
-                style={styles.input}
+          <FormSection title="Densidade (plantas/ha)" />
+          <FormRow>
+            <FormColumn>
+              <FormInput
+                label="Densidade de Plantio"
+                required
                 value={densidadePlantio}
-                onChangeText={setDensidadePlantio}
-                keyboardType="numeric"
+                onChangeText={bind("densidadePlantio", setDensidadePlantio)}
+                keyboardType="decimal-pad"
                 placeholder="Ex: 300000"
+                error={errors.densidadePlantio}
               />
-            </View>
-            <View style={styles.column}>
-              <Text style={styles.inputLabel}>População na Colheita</Text>
-              <TextInput
-                style={styles.input}
+            </FormColumn>
+            <FormColumn>
+              <FormInput
+                label="População na Colheita"
+                required
                 value={densidadeColheita}
-                onChangeText={setDensidadeColheita}
-                keyboardType="numeric"
+                onChangeText={bind("densidadeColheita", setDensidadeColheita)}
+                keyboardType="decimal-pad"
                 placeholder="Ex: 280000"
+                error={errors.densidadeColheita}
               />
-            </View>
-          </View>
+            </FormColumn>
+          </FormRow>
 
-          <Text style={styles.sectionTitle}>Observações</Text>
-          <TextInput
-            style={[styles.input, { height: 100, textAlignVertical: "top" }]}
+          <FormSection title="Fornecedor" />
+          <SelectField
+            label="Fornecedor da Cultivar"
+            value={idFornecedor}
+            onChange={bind("idFornecedor", setIdFornecedor)}
+            options={fornecedorOptions}
+            loading={loadingRefs && fornecedorOptions.length === 0}
+            allowClear
+            clearLabel="Remover fornecedor"
+            placeholder="Selecione (opcional)..."
+            emptyMessage="Nenhum fornecedor cadastrado."
+            actionLabel="Cadastrar fornecedor"
+            onAction={() => navigation.navigate("AddFornecedorScreen", {})}
+            hint="Opcional. Vincula a cultivar a quem fornece a semente."
+          />
+
+          <FormSection title="Praga Associada" />
+          <SegmentedField
+            label="Praga principal desta cultivar"
+            value={pragaMode}
+            onChange={(mode) => {
+              setPragaMode(mode);
+              clearError("idPraga");
+            }}
+            options={pragaModeOptions}
+          />
+          {pragaMode === "existing" && (
+            <SelectField
+              label="Praga cadastrada"
+              required
+              value={idPraga}
+              onChange={bind("idPraga", setIdPraga)}
+              options={pragaOptions}
+              loading={loadingRefs && pragaOptions.length === 0}
+              error={errors.idPraga}
+              emptyMessage="Nenhuma praga cadastrada. Use a opção “Nova” para cadastrar."
+            />
+          )}
+          {pragaMode === "new" && (
+            <>
+              <FormInput
+                label="Nome Científico da Praga"
+                required
+                value={novaPragaCientifico}
+                onChangeText={bind("novaPragaCientifico", setNovaPragaCientifico)}
+                placeholder="Ex: Spodoptera frugiperda"
+                maxLength={255}
+                error={errors.novaPragaCientifico}
+              />
+              <FormInput
+                label="Nome Comum da Praga"
+                required
+                value={novaPragaComum}
+                onChangeText={bind("novaPragaComum", setNovaPragaComum)}
+                placeholder="Ex: Lagarta-do-cartucho"
+                maxLength={255}
+              error={errors.novaPragaComum}
+              />
+              <FormInput
+                label="Descrição"
+                value={novaPragaDescricao}
+                onChangeText={setNovaPragaDescricao}
+                placeholder="Como a praga ataca a cultura (opcional)"
+                multiline
+                style={{ height: 80, textAlignVertical: "top", paddingTop: 12 }}
+              />
+            </>
+          )}
+
+          <FormSection title="Observações" />
+          <FormInput
+            label="Observações adicionais"
             value={observacao}
             onChangeText={setObservacao}
             multiline
             placeholder="Resistência a doenças, ciclo da variedade, etc."
+            style={{ height: 100, textAlignVertical: "top", paddingTop: 12 }}
           />
 
           <TouchableOpacity
-            style={styles.createButton}
+            style={[styles.createButton, isLoading && { opacity: 0.7 }]}
             onPress={handleCreateOrUpdate}
             disabled={isLoading}
           >
@@ -438,16 +702,6 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
     backgroundColor: "#1E322D",
   },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: "bold",
-    color: colors.white,
-    marginTop: 25,
-    marginBottom: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.secondary,
-    paddingBottom: 5,
-  },
   subSectionTitle: {
     fontSize: 16,
     fontWeight: "bold",
@@ -455,20 +709,6 @@ const styles = StyleSheet.create({
     marginTop: 20,
     marginBottom: 10,
     alignSelf: "center",
-  },
-  inputLabel: {
-    fontSize: 14,
-    color: colors.white,
-    marginBottom: 8,
-    marginTop: 10,
-  },
-  input: {
-    backgroundColor: colors.white,
-    borderRadius: 8,
-    paddingHorizontal: 15,
-    height: 50,
-    fontSize: 16,
-    color: colors.textPrimary,
   },
   createButton: {
     backgroundColor: colors.secondary,
@@ -480,7 +720,6 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   createButtonText: { color: colors.white, fontSize: 18, fontWeight: "bold" },
-  row: { flexDirection: "row", marginHorizontal: -5 },
-  column: { flex: 1, marginHorizontal: 5 },
+  aduboRow: { flexDirection: "row", marginHorizontal: -5, alignItems: "flex-start" },
   aduboColumn: { flex: 1, marginHorizontal: 3 },
 });

@@ -16,6 +16,19 @@ import {
   ProdutoEstoque,
   Fornecedor,
   StatusPlantio,
+  Plantio,
+  PlantioListResponse,
+  PlantioFiltro,
+  CreatePlantioPayload,
+  CreateOperacaoPlantioPayload,
+  CreateAplicacaoPayload,
+  CustoSafra,
+  TipoPlanta,
+  Praga,
+  CreatePragaPayload,
+  CreateCultivarPayload,
+  CultivarFiltro,
+  AnaliseSolo,
 } from "../screens/Types";
 
 // ─── INSTÂNCIA AXIOS ─────────────────────────────────────────────────────────
@@ -258,59 +271,187 @@ export const activateTalhao = async (id: number): Promise<Talhao> => {
 
 // ─── CULTIVAR ─────────────────────────────────────────────────────────────────
 
-export const fetchCultivares = async (): Promise<{ data: Cultivar[]; count: number }> => {
-  const { data } = await api.get("/cultivar/lista");
+const CULTIVAR_FIELDS: readonly (keyof CreateCultivarPayload)[] = [
+  "nomeCientifico", "nomePopular", "tipoPlanta", "tipoSolo", "phSolo",
+  "dataPlantioInicio", "dataPlantioFim", "periodoDias", "mmAgua",
+  "aduboNitrogenio", "aduboFosforo", "aduboPotassio", "aduboCalcio", "aduboMagnesio",
+  "tempoCicloDias", "densidadePlantio", "densidadeColheita", "observacao",
+  "idPraga", "idFornecedor",
+];
+
+const PRAGA_FIELDS: readonly (keyof CreatePragaPayload)[] = [
+  "nomeCientifico", "nomeComum", "descricao",
+];
+
+/**
+ * Monta o corpo aceito pelo CreateCultivarDto.
+ * - Envia somente campos do DTO (whitelist + forbidNonWhitelisted → 400 em extras).
+ * - Omite vazios/NaN (0 é mantido: é um valor válido).
+ * - `praga` aninhada só vai se tiver nome científico e comum; nesse caso `idPraga`
+ *   é descartado (o back-end já ignora, mas evitamos ambiguidade).
+ */
+export const buildCultivarPayload = (input: FormInput<CreateCultivarPayload>) => {
+  const payload = pickDefined<CreateCultivarPayload>(input, CULTIVAR_FIELDS);
+  if (input.praga) {
+    const praga = pickDefined<CreatePragaPayload>(input.praga, PRAGA_FIELDS);
+    if (praga.nomeCientifico && praga.nomeComum) {
+      payload.praga = praga;
+      delete payload.idPraga;
+    }
+  }
+  return payload;
+};
+
+/**
+ * Lista as cultivares do usuário logado.
+ * O back-end pagina em 10 por padrão → pedimos 100. O filtro vai em `options.where`.
+ */
+export const fetchCultivares = async (
+  filtro?: CultivarFiltro,
+  page = 1,
+  pageSize = 100
+): Promise<{ data: Cultivar[]; count: number }> => {
+  const params: Record<string, any> = { page, pageSize };
+  const where: Record<string, string> = {};
+  if (filtro?.tipoPlanta) where.tipoPlanta = String(filtro.tipoPlanta);
+  if (filtro?.nomePopular?.trim()) where.nomePopular = filtro.nomePopular.trim();
+  if (filtro?.nomeCientifico?.trim()) where.nomeCientifico = filtro.nomeCientifico.trim();
+  if (Object.keys(where).length > 0) params.options = JSON.stringify({ where });
+  const { data } = await api.get("/cultivar/lista", { params });
   return data;
 };
 
 export const createCultivar = async (
-  cultivarData: Omit<Cultivar, "id">
+  cultivarData: FormInput<CreateCultivarPayload>
 ): Promise<Cultivar> => {
-  const { data } = await api.post("/cultivar", cultivarData);
+  const { data } = await api.post("/cultivar", buildCultivarPayload(cultivarData));
   return data;
 };
 
+/**
+ * Atualiza uma cultivar (PUT genérico do CrudController: o body vai direto ao Prisma).
+ * Por isso NUNCA enviamos o objeto aninhado `praga` aqui — para criar uma praga nova
+ * numa edição, use `createPraga` e envie o `idPraga` retornado.
+ * `idPraga`/`idFornecedor` aceitam `null` explícito para remover o vínculo.
+ */
 export const updateCultivar = async (
-  id: string,
-  cultivarData: Partial<Omit<Cultivar, "id">>
+  id: string | number,
+  cultivarData: FormInput<CreateCultivarPayload>
 ): Promise<Cultivar> => {
-  const { data } = await api.put(`/cultivar/${id}`, cultivarData);
+  const payload: Record<string, unknown> = buildCultivarPayload({ ...cultivarData, praga: null });
+  if (cultivarData.idPraga === null) payload.idPraga = null;
+  if (cultivarData.idFornecedor === null) payload.idFornecedor = null;
+  const { data } = await api.put(`/cultivar/${id}`, payload);
   return data;
 };
 
-export const deleteCultivar = async (id: string): Promise<void> => {
+export const deleteCultivar = async (id: string | number): Promise<void> => {
   await api.delete(`/cultivar/${id}`);
+};
+
+// ─── PRAGA ───────────────────────────────────────────────────────────────────
+
+/**
+ * Lista as pragas cadastradas. Usa a rota genérica `GET /praga` SEM paginação:
+ * o parâmetro `paginate` chega como string no back-end e quebraria o `take` do Prisma.
+ */
+export const fetchPragas = async (): Promise<{ data: Praga[]; count: number }> => {
+  const { data } = await api.get("/praga");
+  return data;
+};
+
+export const createPraga = async (pragaData: FormInput<CreatePragaPayload>): Promise<Praga> => {
+  const { data } = await api.post("/praga", pickDefined<CreatePragaPayload>(pragaData, PRAGA_FIELDS));
+  return data;
 };
 
 // ─── PLANTIO ─────────────────────────────────────────────────────────────────
 
-export const createPlantio = async (plantioData: any) => {
-  const { data } = await api.post("/plantio", plantioData);
+/** Entrada de formulário: aceita `null` nos campos (eles são removidos antes do envio). */
+type FormInput<T> = { [K in keyof T]?: T[K] | null };
+
+/**
+ * Remove chaves com valor `undefined`, `null`, `""` ou `NaN` e mantém apenas as
+ * chaves permitidas. Necessário porque o ValidationPipe do back-end usa
+ * `whitelist` + `forbidNonWhitelisted` (campos extras retornam 400).
+ */
+const pickDefined = <T extends object>(source: FormInput<T>, allowed: readonly (keyof T)[]): T => {
+  const out: Partial<T> = {};
+  for (const key of allowed) {
+    const value = source[key] as unknown;
+    if (value === undefined || value === null) continue;
+    if (typeof value === "string" && value.trim() === "") continue;
+    if (typeof value === "number" && !isFinite(value)) continue;
+    out[key] = (typeof value === "string" ? value.trim() : value) as T[keyof T];
+  }
+  return out as T;
+};
+
+/** Converte Date/ISO em "YYYY-MM-DD" (formato pedido pelos DTOs de operação/aplicação). */
+export const toApiDate = (value: string | Date): string => {
+  if (value instanceof Date) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, "0");
+    const d = String(value.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  return value.slice(0, 10);
+};
+
+const PLANTIO_FIELDS: readonly (keyof CreatePlantioPayload)[] = [
+  "idCultivar", "idFazenda", "idTalhao", "idAnaliseSolo", "dataPlantio", "dataEmergencia",
+  "dataPrevistaColheita", "dataMaturacao", "areaPlantada", "densidadePlanejada",
+  "densidadePlantioReal", "mmAguaAplicado", "phSoloInicial", "umidadeSoloInicial",
+  "loteSemente", "taxaGerminacao", "tratamentoSemente", "profundidadeSemeadura",
+  "espacamentoEntreLinhas", "orientacaoTransplantio", "irrigacaoVolume", "irrigacaoDuracao",
+  "aduboNitrogenioDose", "aduboNitrogenioUnidade", "aduboFosforoDose", "aduboFosforoUnidade",
+  "aduboPotassioDose", "aduboPotassioUnidade", "defensivoUtilizado", "doseDefensivo",
+  "unidadeDefensivo", "rendimentoEstimado", "custoSemente", "custoFertilizante",
+  "custoDefensivo", "custoCombustivel", "custoOutros", "custoTotal", "statusPlantio",
+  "observacao", "ativo",
+];
+
+export const buildPlantioPayload = (input: FormInput<CreatePlantioPayload>) =>
+  pickDefined<CreatePlantioPayload>(input, PLANTIO_FIELDS);
+
+export const createPlantio = async (plantioData: FormInput<CreatePlantioPayload>): Promise<Plantio> => {
+  const { data } = await api.post("/plantio", buildPlantioPayload(plantioData));
   return data;
 };
 
 export const fetchPlantiosByFazenda = async (
   fazendaId: number,
-  tipoPlanta: string
-) => {
+  tipoPlanta: TipoPlanta | string
+): Promise<PlantioListResponse> => {
   const { data } = await api.get(
     `/plantio/fazenda/${fazendaId}/tipo-planta/${tipoPlanta}`
   );
-  return data; // { data: Plantio[], count }
+  return data;
 };
 
 export const fetchPlantiosByFazendaFiltro = async (
   fazendaId: number,
-  options?: Record<string, any>,
+  options?: PlantioFiltro,
   page = 1,
   pageSize = 20
-) => {
+): Promise<PlantioListResponse> => {
   const params: Record<string, any> = { page, pageSize };
   if (options && Object.keys(options).length > 0) {
-    params.options = JSON.stringify(options);
+    // O service do back-end lê os filtros de `options.where` (não da raiz do JSON).
+    params.options = JSON.stringify({ where: options });
   }
   const { data } = await api.get(`/plantio/fazenda/${fazendaId}`, { params });
-  return data; // { data: Plantio[], count }
+  return data;
+};
+
+/**
+ * Busca um plantio pelo ID (rota genérica do CrudController).
+ * Usado para reler o status, que o back-end altera sozinho ao registrar
+ * operações (PREPARO_SOLO/SEMEADURA → EXECUTADO/EM_MONITORAMENTO; COLHEITA → CONCLUIDO).
+ */
+export const fetchPlantioById = async (plantioId: number): Promise<Plantio> => {
+  const { data } = await api.get(`/plantio/${plantioId}`);
+  return data;
 };
 
 export const updatePlantio = async (plantioId: number, plantioData: any) => {
@@ -321,7 +462,7 @@ export const updatePlantio = async (plantioId: number, plantioData: any) => {
 export const updateStatusPlantio = async (
   plantioId: number,
   statusPlantio: StatusPlantio
-) => {
+): Promise<Plantio> => {
   const { data } = await api.patch(`/plantio/${plantioId}/status`, {
     statusPlantio,
   });
@@ -332,7 +473,8 @@ export const deletePlantio = async (plantioId: number): Promise<void> => {
   await api.delete(`/plantio/${plantioId}`);
 };
 
-export const fetchCustoPorSafra = async (idFazenda: number, ano: number) => {
+/** Custo por safra (ano civil da data de plantio). Exige plano Premium → 403 nos demais. */
+export const fetchCustoPorSafra = async (idFazenda: number, ano: number): Promise<CustoSafra> => {
   const { data } = await api.get(`/plantio/fazenda/${idFazenda}/custo-safra`, {
     params: { ano },
   });
@@ -340,6 +482,18 @@ export const fetchCustoPorSafra = async (idFazenda: number, ano: number) => {
 };
 
 // ─── OPERAÇÃO DE PLANTIO ─────────────────────────────────────────────────────
+// Exige plano Pro ou Premium (403 no Básico).
+
+const OPERACAO_FIELDS: readonly (keyof CreateOperacaoPlantioPayload)[] = [
+  "idPlantio", "idTalhao", "tipoEtapa", "dataInicio", "dataFim", "areaHa", "custoTotal", "observacao",
+];
+
+export const buildOperacaoPayload = (input: FormInput<CreateOperacaoPlantioPayload>) => {
+  const payload = pickDefined<CreateOperacaoPlantioPayload>(input, OPERACAO_FIELDS);
+  if (payload.dataInicio) payload.dataInicio = toApiDate(payload.dataInicio);
+  if (payload.dataFim) payload.dataFim = toApiDate(payload.dataFim);
+  return payload;
+};
 
 export const fetchOperacoesByPlantio = async (
   idPlantio: number
@@ -349,9 +503,9 @@ export const fetchOperacoesByPlantio = async (
 };
 
 export const createOperacaoPlantio = async (
-  operacaoData: any
+  operacaoData: FormInput<CreateOperacaoPlantioPayload>
 ): Promise<OperacaoPlantio> => {
-  const { data } = await api.post("/operacao-plantio", operacaoData);
+  const { data } = await api.post("/operacao-plantio", buildOperacaoPayload(operacaoData));
   return data;
 };
 
@@ -368,6 +522,18 @@ export const deleteOperacaoPlantio = async (id: number): Promise<void> => {
 };
 
 // ─── APLICAÇÃO ───────────────────────────────────────────────────────────────
+// Exige plano Pro ou Premium (403 no Básico).
+
+const APLICACAO_FIELDS: readonly (keyof CreateAplicacaoPayload)[] = [
+  "idOperacaoPlantio", "idProdutosEstoque", "tipo", "nomeProduto", "dosePorHa",
+  "unidadeDose", "custoAplicacao", "dataAplicacao", "observacao",
+];
+
+export const buildAplicacaoPayload = (input: FormInput<CreateAplicacaoPayload>) => {
+  const payload = pickDefined<CreateAplicacaoPayload>(input, APLICACAO_FIELDS);
+  if (payload.dataAplicacao) payload.dataAplicacao = toApiDate(payload.dataAplicacao);
+  return payload;
+};
 
 export const fetchAplicacoesByOperacao = async (
   idOperacaoPlantio: number
@@ -378,8 +544,10 @@ export const fetchAplicacoesByOperacao = async (
   return data;
 };
 
-export const createAplicacao = async (aplicacaoData: any): Promise<Aplicacao> => {
-  const { data } = await api.post("/aplicacao-plantio", aplicacaoData);
+export const createAplicacao = async (
+  aplicacaoData: FormInput<CreateAplicacaoPayload>
+): Promise<Aplicacao> => {
+  const { data } = await api.post("/aplicacao-plantio", buildAplicacaoPayload(aplicacaoData));
   return data;
 };
 
@@ -421,7 +589,8 @@ export const fetchFornecedores = async (): Promise<{
   data: Fornecedor[];
   count: number;
 }> => {
-  const { data } = await api.get("/fornecedor/lista");
+  // O back-end pagina em 10 por padrão → pedimos 100 para o seletor de fornecedor.
+  const { data } = await api.get("/fornecedor/lista", { params: { page: 1, pageSize: 100 } });
   return data;
 };
 
@@ -448,6 +617,12 @@ export const deleteFornecedor = async (id: number): Promise<void> => {
 
 export const createAnaliseSolo = async (analiseData: any) => {
   const { data } = await api.post("/analise-solo", analiseData);
+  return data;
+};
+
+/** Lista as análises de solo do usuário logado (paginadas em 10 por padrão → 100). */
+export const fetchAnalisesSolo = async (): Promise<{ data: AnaliseSolo[]; count: number }> => {
+  const { data } = await api.get("/analise-solo/lista", { params: { page: 1, pageSize: 100 } });
   return data;
 };
 

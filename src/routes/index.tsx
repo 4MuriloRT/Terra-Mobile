@@ -36,6 +36,7 @@ import ListPlantioScreen from "../pages/Plantio/ListPlantioScreen";
 import SelectCultivarScreen from "../pages/Plantio/SelectCultivarScreen";
 import AddPlantioScreen from "../pages/Plantio/AddPlantioScreen";
 import ResultadoAnaliseSoloScreen from "../pages/Plantio/ResultadoAnaliseSoloScreen";
+import PlantioDetailsScreen from "../pages/Plantio/PlantioDetailsScreen";
 
 // Operações de Plantio (novo)
 import OperacoesScreen from "../pages/Operacoes/OperacoesScreen";
@@ -160,6 +161,11 @@ export default function Routes() {
       <Stack.Screen
         name="ResultadoAnaliseSoloScreen"
         component={ResultadoAnaliseSoloScreen}
+        options={{ headerShown: false }}
+      />
+      <Stack.Screen
+        name="PlantioDetailsScreen"
+        component={PlantioDetailsScreen}
         options={{ headerShown: false }}
       />
 

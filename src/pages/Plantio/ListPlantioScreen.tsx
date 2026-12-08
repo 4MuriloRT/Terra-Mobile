@@ -110,7 +110,7 @@ export default function ListPlantioScreen() {
         {/* Botão Operações */}
         <TouchableOpacity
           style={styles.actionButton}
-          onPress={() => navigation.navigate("OperacoesScreen", { plantio: item })}
+          onPress={() => navigation.navigate("PlantioDetailsScreen", { plantio: item })}
         >
           <Ionicons name="clipboard-outline" size={24} color={colors.secondary} />
         </TouchableOpacity>

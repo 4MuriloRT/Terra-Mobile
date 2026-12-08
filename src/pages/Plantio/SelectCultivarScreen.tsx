@@ -68,7 +68,7 @@ export default function SelectCultivarScreen() {
   const renderItem = ({ item }: { item: Cultivar }) => (
     <TouchableOpacity
       style={styles.card}
-      onPress={() => handleSelectCultivar(item.id)}
+      onPress={() => handleSelectCultivar(String(item.id))}
     >
       <Text style={styles.cardTitle}>{item.nomePopular}</Text>
       <Text style={styles.cardSubtitle}>{item.nomeCientifico}</Text>
